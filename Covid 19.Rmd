@@ -1,0 +1,183 @@
+---
+title: "Covid 19 data"
+author: "Byungmin Hwang"
+date: "2026-04-27"
+output: html_document
+---
+
+# COVID-19 Global Data Analysis: Mortality Trends and Policy Insights
+
+## 1. Introduction
+This report analyzes the global impact of the COVID-19 pandemic using data provided by Johns Hopkins University (JHU). The primary objective is to examine mortality trends across different nations and identify which countries maintain low case fatality rates (CFR). By categorizing countries with high statistical reliability, we aim to establish a grounded basis for analyzing the specific public health policies that contributed to these successful outcomes.
+
+```{r setup, include=FALSE}
+library(tidyverse)
+library(lubridate)
+library(scales)
+
+
+url_c <- "https://raw.githubusercontent.com/CSSEGISandData/COVID-19/master/csse_covid_19_data/csse_covid_19_time_series/time_series_covid19_confirmed_global.csv"
+url_d <- "https://raw.githubusercontent.com/CSSEGISandData/COVID-19/master/csse_covid_19_data/csse_covid_19_time_series/time_series_covid19_deaths_global.csv"
+url_p <- "https://raw.githubusercontent.com/CSSEGISandData/COVID-19/master/csse_covid_19_data/UID_ISO_FIPS_LookUp_Table.csv"
+
+global_cases <- read_csv(url_c)
+global_deaths <- read_csv(url_d)
+uid <- read_csv(url_p) %>% select(Country_Region, Province_State, Population)
+
+global_cases <- global_cases %>%
+  pivot_longer(cols = -c(`Province/State`, `Country/Region`, Lat, Long),
+               names_to = "date", values_to = "cases") %>%
+  select(-c(Lat, Long))
+
+global_deaths <- global_deaths %>%
+  pivot_longer(cols = -c(`Province/State`, `Country/Region`, Lat, Long),
+               names_to = "date", values_to = "deaths") %>%
+  select(-c(Lat, Long))
+
+global <- global_cases %>%
+  full_join(global_deaths) %>%
+  rename(Country_Region = `Country/Region`, Province_State = `Province/State`) %>%
+  mutate(date = mdy(date))
+
+
+
+global <- global %>% left_join(uid, by = c("Province_State", "Country_Region"))
+
+```
+## 2. Global Impact: Top 10 Countries by Total Deaths
+We begin by identifying the ten countries with the highest cumulative death tolls. This highlights the regions that suffered the most significant absolute loss of life.
+
+```{r total_deaths_top10, echo=FALSE}
+top10_deaths <- global %>%
+  filter(date == max(date)) %>%
+  group_by(Country_Region) %>%
+  summarize(total_deaths = sum(deaths, na.rm = TRUE)) %>%
+  arrange(desc(total_deaths)) %>%
+  head(10)
+
+ggplot(top10_deaths, aes(x = reorder(Country_Region, total_deaths), y = total_deaths, fill = total_deaths)) +
+  geom_bar(stat = "identity", show.legend = FALSE) +
+  coord_flip() +
+  geom_text(aes(label = scales::comma(total_deaths)), hjust = -0.1, size = 3.5, fontface = "bold") +
+  scale_fill_gradient(low = "#ff9999", high = "#990000") +
+  theme_minimal() +
+  labs(title = "Top 10 Countries by Total COVID-19 Deaths",
+       subtitle = "The US recorded the highest absolute mortality impact.",
+       x = "Country", y = "Total Deaths") +
+  scale_y_continuous(labels = scales::comma, expand = expansion(mult = c(0, 0.25)))
+```
+
+## 3. Success Stories: Top 10 Countries with Lowest CFR (Min. 20,000 Deaths)
+To ensure data reliability, we filter for countries with at least 20,000 total deaths. This ensures we are analyzing countries that faced significant pandemic waves and had a robust enough testing infrastructure to provide reliable statistics.
+
+```{r lowest_cfr_20k, echo=FALSE}
+
+bottom10_cfr_20k <- global %>%
+  filter(date == max(date)) %>%
+  group_by(Country_Region) %>%
+  summarize(total_cases = sum(cases, na.rm = TRUE),
+            total_deaths = sum(deaths, na.rm = TRUE)) %>%
+  filter(total_deaths >= 20000) %>% 
+  mutate(fatality_rate = (total_deaths / total_cases) * 100) %>%
+  arrange(fatality_rate) %>% 
+  head(10)
+
+ggplot(bottom10_cfr_20k, aes(x = reorder(Country_Region, -fatality_rate), y = fatality_rate, fill = fatality_rate)) +
+  geom_bar(stat = "identity", width = 0.7) +
+  coord_flip() +
+  geom_text(aes(label = paste0(round(fatality_rate, 2), "%")), 
+            hjust = -0.1, size = 4, color = "black", fontface = "bold") +
+  scale_fill_gradient(low = "#238b45", high = "#74c476") + 
+  theme_minimal() +
+  labs(title = "Top 10 Countries with Lowest CFR",
+       subtitle = "Reliable comparison: Min. 20,000 deaths required for inclusion",
+       x = "Country", y = "Case Fatality Rate (%)") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.2))) +
+  theme(legend.position = "none")
+```
+
+South Korea exhibits the lowest CFR among high-impact nations. This data provides a strong empirical basis for investigating the country's specific policies—such as early aggressive testing, digital contact tracing, and high vaccination rates—to understand how they decoupled infections from mortality.
+
+
+## 4. Comparative Analysis: Annual CFR Trend (US vs. South Korea)
+To further investigate the impact of policy interventions over time, we compare the annual CFR of the United States and South Korea. This longitudinal view reveals how the effectiveness of public health measures became more pronounced as the pandemic evolved.
+
+```{r comparison_cfr_annual, echo=FALSE}
+
+comparison_yearly <- global %>%
+  filter(Country_Region %in% c("US", "Korea, South")) %>%
+  mutate(year = year(date)) %>%
+  group_by(Country_Region, year) %>%
+  filter(date == max(date)) %>%
+  ungroup() %>%
+  group_by(Country_Region) %>%
+  mutate(
+    yearly_cases = cases - lag(cases, default = 0),
+    yearly_deaths = deaths - lag(deaths, default = 0),
+    yearly_cfr = (yearly_deaths / yearly_cases) * 100
+  ) %>%
+  filter(year >= 2020 & year <= 2022)
+
+ggplot(comparison_yearly, aes(x = factor(year), y = yearly_cfr, fill = Country_Region)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  geom_text(aes(label = paste0(round(yearly_cfr, 2), "%")), 
+            position = position_dodge(width = 0.9), vjust = -0.5, size = 3.5, fontface = "bold") +
+  scale_fill_manual(values = c("Korea, South" = "#3498db", "US" = "#e74c3c")) +
+  theme_minimal() +
+  labs(title = "Annual CFR Comparison: US vs. South Korea",
+       
+       x = "Year", y = "Yearly Fatality Rate (%)", fill = "Country")
+```
+
+In the early stages of the pandemic (2020), the gap in CFR between the two nations was relatively small. However, as the pandemic progressed, the divergence became significantly more pronounced. This widening gap suggests that long-term policy differences played a decisive role in determining the final outcomes.
+
+## 5. Modeling: Predictive Relationship between Cases and Deaths
+To understand the underlying trend of the pandemic, we built a linear regression model to predict deaths based on confirmed cases. This helps us determine if mortality scales predictably or if there are significant outliers that suggest differing levels of healthcare success.
+
+
+```{r us_regression, echo=FALSE}
+
+model_data <- global %>%
+  filter(date == max(date)) %>%
+  group_by(Country_Region) %>%
+  summarize(total_cases = sum(cases, na.rm = TRUE),
+            total_deaths = sum(deaths, na.rm = TRUE), .groups = 'drop') %>%
+  filter(total_cases > 100 & total_deaths > 0)
+
+
+mod <- lm(log10(total_deaths) ~ log10(total_cases), data = model_data)
+
+
+r_sq <- summary(mod)$r.squared
+
+
+ggplot(model_data, aes(x = total_cases, y = total_deaths)) +
+  geom_point(alpha = 0.5, color = "steelblue") +
+  geom_smooth(method = "lm", color = "red", se = FALSE) + 
+  scale_x_log10(labels = scales::comma) + 
+  scale_y_log10(labels = scales::comma) +
+  theme_minimal() +
+  labs(title = "Linear Regression: Global Total Cases vs. Deaths",
+       subtitle = paste("Regression Model Analysis (R-squared =", round(r_sq, 3), ")"),
+       caption = "Red line represents the fitted linear regression model on log-transformed data.",
+       x = "Total Cases (Log Scale)", y = "Total Deaths (Log Scale)")
+```
+
+This indicates that approximately 83% of the variance in global deaths can be explained by the number of confirmed cases alone. This suggests a very strong global correlation.
+
+## 6. Discussion on Bias
+When analyzing COVID-19 data there was some bias that we have to think about.
+Testing Bias: Countries with higher testing capacities (like South Korea) identify more mild cases, which lowers the CFR. Countries with limited testing may only record deaths or severe cases, artificially inflating their CFR.
+
+## 7. Conclusion
+
+### Analysis of Model Divergence
+The high $R^2$ value in our linear regression confirms a strong global correlation between infections and mortality. However, the most critical insights lie in the **residuals**—the data points that deviate significantly from our mathematical model. 
+
+We observe that the largest discrepancies occur in countries where the Case Fatality Rate (CFR) differs substantially from the global average. These outliers are not mere statistical noise; they represent the real-world impact of varied national healthcare strategies and public health interventions.
+
+### Practical Implications for Future Pandemics
+By utilizing this methodology to identify nations that maintain exceptionally low CFRs despite significant pandemic exposure, we can create an empirical roadmap for crisis management. 
+### Final Summary
+In conclusion, data science serves as a powerful tool for policy evaluation. While a global virus follows a predictable mathematical path, proactive national policies can alter that trajectory. This report establishes that a data-driven focus on successful outliers is essential for building a more resilient global health infrastructure.
+
